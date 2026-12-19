@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Ambient Drift</title>
+<style>
+html, body {
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    width: 100%;
+    height: 100%;
+    background: #0b0f1a;
+    font-family: system-ui, sans-serif;
+}
+
+canvas { display: block; }
+
+.hint {
+    position: fixed;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: rgba(255,255,255,0.45);
+    font-size: 12px;
+    letter-spacing: 1px;
+    pointer-events: none;
+}
+
+.controls {
+    position: fixed;
+    top: 14px;
+    right: 16px;
+    opacity: 0.6;
+}
+.controls:hover { opacity: 1; }
+
+input[type="range"] { width: 90px; }
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+<div class="hint">touch gently.</div>
+
+<div class="controls">
+    <input id="vol" type="range" min="0" max="1" step="0.01" value="0.25">
+</div>
+
+<audio id="lofi" loop>
+  <source src="595751__yellowtree__late-nights-in-osaka.wav" type="audio/wav">
+</audio>
+
+<script>
+/* =====================
+   CANVAS SETUP
+===================== */
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+
+function resize() {
+    canvas.width = innerWidth;
+    canvas.height = innerHeight;
+}
+addEventListener("resize", resize);
+resize();
+
+let mouse = { x: innerWidth/2, y: innerHeight/2, active:false };
+let idle = 0;
+
+["mousemove","touchmove"].forEach(ev=>{
+    addEventListener(ev,e=>{
+        const t = e.touches ? e.touches[0] : e;
+        mouse.x = t.clientX;
+        mouse.y = t.clientY;
+        mouse.active = true;
+        idle = 0;
+    });
+});
+
+/* =====================
+   PARTICLES
+===================== */
+const particles = [];
+const COUNT = 160;
+
+for (let i = 0; i < COUNT; i++) {
+    particles.push({
+        x: Math.random()*canvas.width,
+        y: Math.random()*canvas.height,
+        vx: 0,
+        vy: 0,
+        a: Math.random()*Math.PI*2
+    });
+}
+
+/* =====================
+   CLICK RINGS
+===================== */
+const rings = [];
+
+function addRing(x,y){
+    rings.push({ x,y,r:0,alpha:0.6 });
+}
+
+["click","touchstart"].forEach(ev=>{
+    addEventListener(ev,e=>{
+        const t = e.touches ? e.touches[0] : e;
+        addRing(t.clientX,t.clientY);
+        idle = 0;
+    });
+});
+
+/* =====================
+   DRAW LOOP
+===================== */
+let t = 0;
+
+function draw() {
+    idle++;
+    t += 0.002;
+
+    // background
+    const g = ctx.createLinearGradient(0,0,canvas.width,canvas.height);
+    g.addColorStop(0, `hsl(${220+Math.sin(t)*6},40%,12%)`);
+    g.addColorStop(1, `hsl(${240+Math.cos(t)*6},50%,18%)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+
+    // particles
+    for (let p of particles) {
+        // cursor interaction
+        const dx = mouse.x - p.x;
+        const dy = mouse.y - p.y;
+        const dist = Math.hypot(dx,dy) || 1;
+
+        if (mouse.active && dist < 220) {
+            const force = (1 - dist / 220) * 0.04;
+            p.vx += dx/dist * force;
+            p.vy += dy/dist * force;
+        }
+
+        // soft repel when very close
+        if (dist < 40) {
+            p.vx -= dx/dist * 0.03;
+            p.vy -= dy/dist * 0.03;
+        }
+
+        // swirl from rings
+        for (let r of rings) {
+            const rx = p.x - r.x;
+            const ry = p.y - r.y;
+            const rd = Math.hypot(rx,ry);
+            if (rd < r.r + 60 && rd > r.r - 20) {
+                p.vx += -ry/rd * 0.015;
+                p.vy += rx/rd * 0.015;
+            }
+        }
+
+        // idle calm
+        const calm = Math.min(idle/600,1);
+        p.vx *= 0.97 + calm*0.02;
+        p.vy *= 0.97 + calm*0.02;
+
+        // natural drift
+        p.x += p.vx + Math.sin(p.a)*0.25;
+        p.y += p.vy + Math.cos(p.a)*0.25;
+        p.a += 0.01;
+
+        // wrap
+        if (p.x<0) p.x=canvas.width;
+        if (p.x>canvas.width) p.x=0;
+        if (p.y<0) p.y=canvas.height;
+        if (p.y>canvas.height) p.y=0;
+
+        ctx.beginPath();
+        ctx.arc(p.x,p.y,1.6,0,Math.PI*2);
+        ctx.fillStyle="rgba(255,255,255,0.28)";
+        ctx.fill();
+    }
+
+    // rings
+    for (let i=rings.length-1;i>=0;i--){
+        const r = rings[i];
+        r.r += 1.8;
+        r.alpha -= 0.004;
+
+        ctx.beginPath();
+        ctx.arc(r.x,r.y,r.r,0,Math.PI*2);
+        ctx.strokeStyle = `rgba(255,255,255,${r.alpha})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        if (r.alpha<=0) rings.splice(i,1);
+    }
+
+    requestAnimationFrame(draw);
+}
+draw();
+
+/* =====================
+   AUDIO SYSTEM
+===================== */
+const audio = document.getElementById("lofi");
+const volSlider = document.getElementById("vol");
+
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+const actx = new AudioCtx();
+
+const source = actx.createMediaElementSource(audio);
+const filter = actx.createBiquadFilter();
+const gain = actx.createGain();
+
+filter.type = "lowpass";
+filter.frequency.value = 1200;
+gain.gain.value = 0;
+
+source.connect(filter);
+filter.connect(gain);
+gain.connect(actx.destination);
+
+let started=false;
+let baseVol=0.25;
+
+document.addEventListener("click",()=>{
+    if(started) return;
+    started=true;
+    actx.resume();
+    audio.play();
+    let v=0;
+    const f=setInterval(()=>{
+        v+=0.01;
+        gain.gain.value=v;
+        if(v>=baseVol) clearInterval(f);
+    },100);
+},{once:true});
+
+volSlider.oninput=()=>baseVol=volSlider.value;
+
+setInterval(()=>{
+    const target=Math.max(0.05,baseVol-idle*0.0008);
+    gain.gain.value+=(target-gain.gain.value)*0.05;
+},200);
+
+document.addEventListener("visibilitychange",()=>{
+    if(document.hidden) audio.pause();
+    else if(started) audio.play();
+});
+</script>
+
+</body>
+</html>
